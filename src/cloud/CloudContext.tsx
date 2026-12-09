@@ -4,6 +4,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
 import { useJourney, type HazardType, type Telemetry } from '../context/JourneyContext';
+import { extrapolateVehiclePosition } from '../utils/deadReckoning';
+import {
+  createProximityAlertState,
+  evaluateProximityAlert,
+  PROXIMITY_VOICE_COPY,
+  type ProximityAlertLevel,
+} from '../utils/proximityAlert';
 
 export type NearbyVehicle = {
   id: string;
@@ -33,6 +40,17 @@ export type RoadInsights = {
   summary_ur: string;
   generatedAt: number;
 };
+export type ProximityAlertSnapshot = {
+  level: ProximityAlertLevel;
+  targetId: string | null;
+  gapMeters: number | null;
+  effectiveGapMeters: number | null;
+  closingKmh: number | null;
+  ttcSeconds: number | null;
+  gpsWeak: boolean;
+  suppressedReason: string | null;
+  updatedAt: number | null;
+};
 type CloudStatus = 'not-configured' | 'idle' | 'connecting' | 'online' | 'offline';
 type TelemetryAck = { ok: boolean; error?: string; serverTime?: number };
 type ProbeResult = { ok: boolean; message: string; latencyMs: number | null };
@@ -43,6 +61,7 @@ type CloudState = {
   roadShape: RoadShapePoint[];
   hazards: LiveHazard[];
   insights: RoadInsights | null;
+  proximityAlert: ProximityAlertSnapshot;
   updatedAt: number | null;
   lastUploadAt: number | null;
   lastUploadError: string | null;
@@ -61,7 +80,7 @@ const compiledUrl = (process.env.EXPO_PUBLIC_API_URL || 'https://fogradar.onrend
 const normalize = (url: string) => url.trim().replace(/\/+$/, '');
 
 export function CloudProvider({ children }: { children: React.ReactNode }) {
-  const { startedAt, gpsState, location, route, voiceEnabled, vibrationEnabled } = useJourney();
+  const { startedAt, gpsState, location, route, voiceEnabled, vibrationEnabled, proximityAlertsEnabled } = useJourney();
   const [hydrated, setHydrated] = useState(false);
   const [apiUrl, setApiUrl] = useState(compiledUrl);
   const [status, setStatus] = useState<CloudStatus>(compiledUrl ? 'idle' : 'not-configured');
@@ -70,6 +89,17 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
   const [roadShape, setRoadShape] = useState<RoadShapePoint[]>([]);
   const [hazards, setHazards] = useState<LiveHazard[]>([]);
   const [insights, setInsights] = useState<RoadInsights | null>(null);
+  const [proximityAlert, setProximityAlert] = useState<ProximityAlertSnapshot>({
+    level: 'NONE',
+    targetId: null,
+    gapMeters: null,
+    effectiveGapMeters: null,
+    closingKmh: null,
+    ttcSeconds: null,
+    gpsWeak: false,
+    suppressedReason: null,
+    updatedAt: null,
+  });
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [lastUploadAt, setLastUploadAt] = useState<number | null>(null);
   const [lastUploadError, setLastUploadError] = useState<string | null>(null);
@@ -81,12 +111,56 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
   const lastSentRef = useRef(0);
   const alertedRef = useRef(new Set<string>());
-  const preferencesRef = useRef({ voiceEnabled, vibrationEnabled });
+  const proximityStateRef = useRef(createProximityAlertState());
+  const hazardSpeakingRef = useRef(false);
+  const pendingProximityVoiceRef = useRef<ProximityAlertLevel | null>(null);
+  const preferencesRef = useRef({ voiceEnabled, vibrationEnabled, proximityAlertsEnabled });
   const locationRef = useRef<Telemetry | null>(location);
   const routeRef = useRef(route);
-  preferencesRef.current = { voiceEnabled, vibrationEnabled };
+  preferencesRef.current = { voiceEnabled, vibrationEnabled, proximityAlertsEnabled };
   locationRef.current = location;
   routeRef.current = route;
+
+  const speakUrduOrEnglish = useCallback((urText: string, enText: string, onDone?: () => void) => {
+    void Speech.getAvailableVoicesAsync()
+      .then(voices => {
+        const ur = voices.find(v => v.language.toLowerCase().startsWith('ur'));
+        Speech.speak(ur ? urText : enText, {
+          language: ur?.language ?? 'en-US',
+          ...(ur ? { voice: ur.identifier } : {}),
+          rate: 0.9,
+          onDone,
+          onStopped: onDone,
+          onError: onDone,
+        });
+      })
+      .catch(() => {
+        onDone?.();
+      });
+  }, []);
+
+  const triggerProximityFeedback = useCallback(
+    (level: ProximityAlertLevel, shouldSpeak: boolean, shouldVibrate: boolean) => {
+      if (shouldVibrate && preferencesRef.current.vibrationEnabled) {
+        if (level === 'CRITICAL') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+          setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), 180);
+          setTimeout(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {}), 360);
+        } else if (level === 'WARNING') {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+        }
+      }
+      if (shouldSpeak && preferencesRef.current.voiceEnabled && (level === 'WARNING' || level === 'CRITICAL')) {
+        if (hazardSpeakingRef.current) {
+          pendingProximityVoiceRef.current = level;
+          return;
+        }
+        const copy = PROXIMITY_VOICE_COPY[level];
+        speakUrduOrEnglish(copy.ur, copy.en);
+      }
+    },
+    [speakUrduOrEnglish]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -348,17 +422,21 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
               void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
             }
             if (preferencesRef.current.voiceEnabled) {
-              void Speech.getAvailableVoicesAsync()
-                .then(voices => {
-                  const ur = voices.find(v => v.language.toLowerCase().startsWith('ur'));
-                  Speech.speak(
-                    ur
-                      ? 'آگے ممکنہ خطرہ ہے۔ احتیاط سے رفتار کم کریں۔'
-                      : 'Hazard reported ahead. Slow down carefully.',
-                    { language: ur?.language ?? 'en-US', ...(ur ? { voice: ur.identifier } : {}), rate: 0.9 }
-                  );
-                })
-                .catch(() => {});
+              hazardSpeakingRef.current = true;
+              void Speech.stop().catch(() => {});
+              speakUrduOrEnglish(
+                'آگے ممکنہ خطرہ ہے۔ احتیاط سے رفتار کم کریں۔',
+                'Hazard reported ahead. Slow down carefully.',
+                () => {
+                  hazardSpeakingRef.current = false;
+                  const queued = pendingProximityVoiceRef.current;
+                  pendingProximityVoiceRef.current = null;
+                  if (queued && queued !== 'NONE' && preferencesRef.current.voiceEnabled && preferencesRef.current.proximityAlertsEnabled) {
+                    const copy = PROXIMITY_VOICE_COPY[queued];
+                    speakUrduOrEnglish(copy.ur, copy.en);
+                  }
+                }
+              );
             }
           }
         });
@@ -410,6 +488,59 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [status, startedAt, gpsState, sendTelemetry]);
 
+  useEffect(() => {
+    if (status !== 'online' || !startedAt || gpsState !== 'tracking' || !location) {
+      proximityStateRef.current = createProximityAlertState();
+      pendingProximityVoiceRef.current = null;
+      setProximityAlert({
+        level: 'NONE',
+        targetId: null,
+        gapMeters: null,
+        effectiveGapMeters: null,
+        closingKmh: null,
+        ttcSeconds: null,
+        gpsWeak: false,
+        suppressedReason: !startedAt || gpsState !== 'tracking' ? 'inactive' : 'offline',
+        updatedAt: null,
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const deadReckoned = vehicles.map(v => {
+      const ex = extrapolateVehiclePosition(v, now, clockOffsetRef.current);
+      return {
+        ...v,
+        distanceMeters: ex.distanceMeters,
+        bearing: ex.bearing,
+      };
+    });
+
+    const evalRes = evaluateProximityAlert(proximityStateRef.current, {
+      now,
+      ownSpeedKmh: location.speedKmh,
+      ownHeadingDeg: location.heading,
+      ownAccuracyMeters: location.accuracyMeters,
+      vehicles: deadReckoned,
+      enabled: proximityAlertsEnabled,
+    });
+    proximityStateRef.current = evalRes.state;
+    setProximityAlert({
+      level: evalRes.level,
+      targetId: evalRes.targetId,
+      gapMeters: evalRes.gapMeters,
+      effectiveGapMeters: evalRes.effectiveGapMeters,
+      closingKmh: evalRes.closingKmh,
+      ttcSeconds: evalRes.ttcSeconds,
+      gpsWeak: evalRes.gpsWeak,
+      suppressedReason: evalRes.suppressedReason,
+      updatedAt: now,
+    });
+    if (evalRes.shouldSpeak || evalRes.shouldVibrate) {
+      triggerProximityFeedback(evalRes.level, evalRes.shouldSpeak, evalRes.shouldVibrate);
+    }
+  }, [vehicles, location, status, startedAt, gpsState, proximityAlertsEnabled, triggerProximityFeedback]);
+
   const value = useMemo(
     () => ({
       status,
@@ -418,6 +549,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       roadShape,
       hazards,
       insights,
+      proximityAlert,
       updatedAt,
       lastUploadAt,
       lastUploadError,
@@ -436,6 +568,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       roadShape,
       hazards,
       insights,
+      proximityAlert,
       updatedAt,
       lastUploadAt,
       lastUploadError,

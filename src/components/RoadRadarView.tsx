@@ -207,6 +207,7 @@ function VehicleCarSvg({
   closingKmh,
   pulsePhase,
   lowPerf,
+  isAlertTarget = false,
 }: {
   x: number;
   y: number;
@@ -217,13 +218,14 @@ function VehicleCarSvg({
   closingKmh: number | null;
   pulsePhase: number;
   lowPerf: boolean;
+  isAlertTarget?: boolean;
 }) {
   const style = ZONE_STYLE[color];
   const carW = Math.max(16, 23 * (0.56 + 0.44 * scale));
   const carH = carW * 1.72;
   const oncoming = proj.direction === 'oncoming';
   const strokeColor = oncoming ? '#FBBF24' : style.stroke;
-  const fastClosing = closingKmh !== null && closingKmh >= 15 && proj.distanceMeters <= 300;
+  const fastClosing = isAlertTarget || (closingKmh !== null && closingKmh >= 15 && proj.distanceMeters <= 300);
 
   return (
     <G transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
@@ -338,6 +340,8 @@ export function RoadRadarView({
   yawRateDegPerSec = 0,
   showOncoming = true,
   clockOffsetMs = 0,
+  alertTargetId = null,
+  alertLevel = 'NONE',
 }: {
   vehicles?: NearbyVehicle[];
   roadShape?: RoadShapePoint[];
@@ -349,6 +353,8 @@ export function RoadRadarView({
   yawRateDegPerSec?: number;
   showOncoming?: boolean;
   clockOffsetMs?: number;
+  alertTargetId?: string | null;
+  alertLevel?: 'NONE' | 'WARNING' | 'CRITICAL';
 }) {
   const extrapolatedVehicles = useMemo(() => {
     const now = Date.now();
@@ -777,6 +783,7 @@ export function RoadRadarView({
                   closingKmh={item.proj.id === nearestAheadId ? nearestAheadClosingKmh : null}
                   pulsePhase={pulsePhase}
                   lowPerf={lowPerf}
+                  isAlertTarget={alertTargetId === item.proj.id && (alertLevel === 'WARNING' || alertLevel === 'CRITICAL')}
                 />
               </G>
             );

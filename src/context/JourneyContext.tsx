@@ -30,6 +30,7 @@ type PersistedSettings = {
   voiceEnabled?: boolean;
   vibrationEnabled?: boolean;
   showOncoming?: boolean;
+  proximityAlertsEnabled?: boolean;
 };
 
 const SETTINGS_KEY = 'fogradar:settings';
@@ -44,6 +45,7 @@ type JourneyState = {
   voiceEnabled: boolean;
   vibrationEnabled: boolean;
   showOncoming: boolean;
+  proximityAlertsEnabled: boolean;
   startedAt: number | null;
   distanceMeters: number;
   gpsSamples: number;
@@ -53,6 +55,7 @@ type JourneyState = {
   setVoiceEnabled: (v: boolean) => void;
   setVibrationEnabled: (v: boolean) => void;
   setShowOncoming: (v: boolean) => void;
+  setProximityAlertsEnabled: (v: boolean) => void;
   clearTripHistory: () => void;
   startJourney: () => Promise<boolean>;
   stopJourney: () => void;
@@ -78,6 +81,7 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
   const [voiceEnabled, setVoiceState] = useState(true);
   const [vibrationEnabled, setVibrationState] = useState(true);
   const [showOncoming, setShowOncomingState] = useState(true);
+  const [proximityAlertsEnabled, setProximityAlertsState] = useState(true);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [distanceMeters, setDistanceMeters] = useState(0);
   const [gpsSamples, setGpsSamples] = useState(0);
@@ -111,6 +115,7 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
           if (typeof parsed.voiceEnabled === 'boolean') setVoiceState(parsed.voiceEnabled);
           if (typeof parsed.vibrationEnabled === 'boolean') setVibrationState(parsed.vibrationEnabled);
           if (typeof parsed.showOncoming === 'boolean') setShowOncomingState(parsed.showOncoming);
+          if (typeof parsed.proximityAlertsEnabled === 'boolean') setProximityAlertsState(parsed.proximityAlertsEnabled);
         }
         if (rawHistory) {
           const parsedHistory = JSON.parse(rawHistory) as TripSummary[];
@@ -167,6 +172,14 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
     (v: boolean) => {
       setShowOncomingState(v);
       persistSettings({ showOncoming: v });
+    },
+    [persistSettings]
+  );
+
+  const setProximityAlertsEnabled = useCallback(
+    (v: boolean) => {
+      setProximityAlertsState(v);
+      persistSettings({ proximityAlertsEnabled: v });
     },
     [persistSettings]
   );
@@ -386,6 +399,7 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
       voiceEnabled,
       vibrationEnabled,
       showOncoming,
+      proximityAlertsEnabled,
       startedAt,
       distanceMeters,
       gpsSamples,
@@ -395,6 +409,7 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
       setVoiceEnabled,
       setVibrationEnabled,
       setShowOncoming,
+      setProximityAlertsEnabled,
       clearTripHistory,
       startJourney,
       stopJourney,
@@ -408,6 +423,7 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
       voiceEnabled,
       vibrationEnabled,
       showOncoming,
+      proximityAlertsEnabled,
       startedAt,
       distanceMeters,
       gpsSamples,
@@ -417,6 +433,7 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
       setVoiceEnabled,
       setVibrationEnabled,
       setShowOncoming,
+      setProximityAlertsEnabled,
       clearTripHistory,
       startJourney,
       stopJourney,

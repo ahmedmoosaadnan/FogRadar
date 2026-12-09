@@ -13,6 +13,7 @@ import {
   proximityColor,
 } from '../../src/components/RoadRadarView';
 import { Icon } from '../../src/components/Icons';
+import { ProximityAlertBanner } from '../../src/components/ProximityAlertBanner';
 import { useJourney } from '../../src/context/JourneyContext';
 import { useCloud } from '../../src/cloud/CloudContext';
 import {
@@ -47,6 +48,7 @@ export default function Radar() {
     updatedAt,
     error,
     hazards,
+    proximityAlert,
     apiUrl,
     lastUploadAt,
     lastUploadError,
@@ -394,6 +396,8 @@ export default function Radar() {
           <Text style={s.calHint}>Move phone in a figure-8 to calibrate compass</Text>
         ) : null}
 
+        <ProximityAlertBanner alert={proximityAlert} active={gpsState === 'tracking' && status === 'online'} />
+
         {freshFeed && liveHazards.length > 0 ? (
           <View style={s.hazardBanner}>
             <Icon name="alert" color="white" size={22} />
@@ -419,6 +423,8 @@ export default function Radar() {
           yawRateDegPerSec={headingState.yawRateDegPerSec}
           showOncoming={showOncoming}
           clockOffsetMs={clockOffsetMs}
+          alertTargetId={proximityAlert.targetId}
+          alertLevel={proximityAlert.level}
         />
         <ProximityLegend />
 
@@ -499,6 +505,14 @@ export default function Radar() {
             </Text>
             <Text style={s.advancedText}>
               Last GPS server upload: {lastUploadAt ? new Date(lastUploadAt).toLocaleTimeString() : 'Not accepted yet'}
+            </Text>
+            <Text style={s.advancedText}>
+              Proximity alert: {proximityAlert.level}
+              {proximityAlert.gpsWeak ? ' (GPS weak, alerts limited)' : ''}
+              {proximityAlert.suppressedReason ? ` · ${proximityAlert.suppressedReason}` : ''}
+            </Text>
+            <Text style={s.advancedText}>
+              Alert metrics: target={proximityAlert.targetId ? proximityAlert.targetId.slice(0, 8) : '—'} · gap={proximityAlert.gapMeters ?? '—'} m · effGap={proximityAlert.effectiveGapMeters ?? '—'} m · closing={proximityAlert.closingKmh ?? '—'} km/h · TTC={proximityAlert.ttcSeconds ?? '—'} s
             </Text>
 
             <Pressable onPress={() => setShowHeadingDebug(v => !v)} style={s.subDebugToggle}>

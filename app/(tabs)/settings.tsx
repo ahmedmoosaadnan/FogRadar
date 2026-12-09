@@ -13,10 +13,12 @@ export default function Settings() {
     voiceEnabled,
     vibrationEnabled,
     showOncoming,
+    proximityAlertsEnabled,
     tripHistory,
     setVoiceEnabled,
     setVibrationEnabled,
     setShowOncoming,
+    setProximityAlertsEnabled,
   } = useJourney();
   const { status, apiUrl } = useCloud();
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -48,6 +50,19 @@ export default function Settings() {
               <Switch
                 value={vibrationEnabled}
                 onValueChange={setVibrationEnabled}
+                trackColor={{ true: '#62D496' }}
+                thumbColor="white"
+              />
+            }
+          />
+          <SettingRow
+            icon="alert"
+            label="Proximity alerts"
+            subtitle="Collision-risk warnings for vehicles closing ahead"
+            right={
+              <Switch
+                value={proximityAlertsEnabled}
+                onValueChange={setProximityAlertsEnabled}
                 trackColor={{ true: '#62D496' }}
                 thumbColor="white"
               />

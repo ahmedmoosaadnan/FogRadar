@@ -4,6 +4,7 @@ import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandMark } from '../../src/components/BrandMark';
 import { Icon } from '../../src/components/Icons';
+import { ProximityAlertBanner } from '../../src/components/ProximityAlertBanner';
 import { Card, MainButton, PageTitle, Pill } from '../../src/components/UI';
 import { useJourney } from '../../src/context/JourneyContext';
 import { useGpsHealth } from '../../src/hooks/useGpsHealth';
@@ -87,6 +88,8 @@ export default function Home() {
           title="Ready for your journey?"
           subtitle="Your motorway companion for low-visibility drives."
         />
+
+        <ProximityAlertBanner alert={cloud.proximityAlert} active={running && cloud.status === 'online'} />
 
         <View style={s.statusRow}>
           <Card style={s.statusCard}>

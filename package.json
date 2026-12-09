@@ -14,7 +14,8 @@
     "smoke:two-phones": "node scripts/smoke-two-phones.mjs",
     "test:proximity": "node --experimental-strip-types scripts/test-proximity.mjs",
     "test:geometry": "node --experimental-strip-types scripts/test-road-geometry.mjs",
-    "test:extrapolation": "node --experimental-strip-types scripts/test-dead-reckoning.mjs"
+    "test:extrapolation": "node --experimental-strip-types scripts/test-dead-reckoning.mjs",
+    "test:proximity-alert": "node --experimental-strip-types scripts/test-proximity-alert.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
