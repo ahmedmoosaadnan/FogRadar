@@ -17,6 +17,7 @@ import {
  type RoadDirection,
  type RoadShapePoint,
 } from './roadMatching.js';
+import {AutoStoppedTrafficEngine,readAutoHazardConfig,type AutoHazardEvent} from './autoStoppedTraffic.js';
 
 const secret=(process.env.TOKEN_SECRET||process.env.SESSION_SECRET)??'';
 if(secret.length<32 || secret.startsWith('CHANGE_ME'))throw new Error('Set a random 32+ character TOKEN_SECRET (or SESSION_SECRET) environment variable');
@@ -146,7 +147,15 @@ async function invalidateAndPushInsights(route:string){
  pushInsightsToRoute(route,payload);
 }
 
-app.get('/health',async()=>({ok:true,service:'FogRadar API',version:'1.0',time:Date.now()}));
+const autoTraffic=new AutoStoppedTrafficEngine(readAutoHazardConfig());
+app.get('/health',async()=>({
+ ok:true,
+ service:'FogRadar API',
+ version:'1.0',
+ autoHazardsCreated:autoTraffic.autoHazardsCreated,
+ autoHazardsCorroborated:autoTraffic.autoHazardsCorroborated,
+ time:Date.now(),
+}));
 app.get('/v1/insights',async(req)=>{
  const query=(req.query&&typeof req.query==='object'?req.query:{}) as {route?:unknown};
  const route=normalizeRouteParam(query.route);
@@ -364,11 +373,23 @@ async function refreshHazardCache(){
 await refreshHazardCache();
 function hazardsAhead(own:Fix){
  const now=Date.now();
- const cached=(hazardCache.get(own.route)??[]).filter(h=>h.expiresAtMs>now && metersBetween(own,h)<=1000);
- return cached.filter(v=>own.heading===null?true:isAhead({...own,heading:own.heading},v)).map(v=>({
+ const autoList=autoTraffic.getHazardsAheadForVehicle({
+  latitude:own.latitude,
+  longitude:own.longitude,
+  heading:own.heading,
+  route:own.route,
+  matched:Boolean(own.matched),
+  segmentId:own.segmentId??null,
+  chainageMeters:own.chainageMeters??null,
+  roadDirection:own.roadDirection??'unknown',
+ },now);
+ const seenIds=new Set(autoList.map(h=>h.id));
+ const cached=(hazardCache.get(own.route)??[]).filter(h=>h.expiresAtMs>now && !seenIds.has(h.id) && metersBetween(own,h)<=1000);
+ const dbList=cached.filter(v=>own.heading===null?true:isAhead({...own,heading:own.heading},v)).map(v=>({
    id:v.id,type:v.type,distanceMeters:Math.round(metersBetween(own,v)),reportCount:v.report_count,
    expiresAt:v.expiresAtMs,status:'corroborated' as const,
- })).sort((a,b)=>a.distanceMeters-b.distanceMeters);
+ }));
+ return [...autoList,...dbList].sort((a,b)=>a.distanceMeters-b.distanceMeters);
 }
 async function snapshot(socket:AuthedSocket,preloadedOwn?:Fix,preloadedPool?:Array<{id:string;fix:Fix}>){
  const now=Date.now();
@@ -399,49 +420,47 @@ async function snapshot(socket:AuthedSocket,preloadedOwn?:Fix,preloadedPool?:Arr
  }
 }
 type Ack=(response:{ok:boolean;error?:string;serverTime?:number;id?:string;status?:string;reportCount?:number})=>void;
-async function reportHazard(socket:AuthedSocket,body:unknown){
- if(!body||typeof body!=='object'||!hazardTypes.has((body as {type?:string}).type??''))throw Error('Invalid hazard type');
- const type=(body as {type:string}).type;
- const current=await getFix(socket.data.vehicleId);
- if(!current || current.accuracyMeters>2500 || Date.now()-current.timestamp>15_000)throw Error('Recent GPS fix required');
- const heading=current.heading??0;
- if(socket.data.lastReportAt && Date.now()-socket.data.lastReportAt<60_000)throw Error('Please wait before reporting again');
- // Single-person reports are never sent as critical warnings. A second distinct trip is necessary.
- const client=await pool.connect();
- let outcome:{id:string;status:string;reportCount:number};
- try{
-  await client.query('BEGIN');
-  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[current.route]);
-  const existing=await client.query<HazardRow>(`SELECT h.id,h.report_count,h.status FROM hazards h
-    WHERE h.route=$1 AND h.type=$2 AND h.expires_at>NOW()
-      AND ABS(MOD((h.heading-$3+540)::numeric,360)-180)<45
-      AND ST_DWithin(h.position,ST_SetSRID(ST_MakePoint($4,$5),4326)::geography,150)
-    ORDER BY h.created_at DESC LIMIT 1`,[current.route,type,heading,current.longitude,current.latitude]);
-  if(existing.rows.length){
-   const id=existing.rows[0].id;
-   const inserted=await client.query(`INSERT INTO hazard_reports(hazard_id,reporter_id) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING hazard_id`,[id,socket.data.vehicleId]);
-   if(!inserted.rowCount)throw Error('This trip already reported this hazard');
-   const updated=await client.query<{report_count:number;status:string}>(`UPDATE hazards SET report_count=report_count+1,
-      status=CASE WHEN report_count+1>=2 THEN 'corroborated' ELSE 'candidate' END
-      WHERE id=$1 RETURNING report_count,status`,[id]);
-   outcome={id,reportCount:updated.rows[0].report_count,status:updated.rows[0].status};
-  }else{
-   const id=randomUUID(),ttl=type==='Stopped traffic'?8:15;
-   await client.query(`INSERT INTO hazards(id,type,route,heading,position,latitude,longitude,expires_at)
-    VALUES($1,$2,$3,$4,ST_SetSRID(ST_MakePoint($5,$6),4326)::geography,$6,$5,NOW()+($7::int*INTERVAL '1 minute'))`,[id,type,current.route,heading,current.longitude,current.latitude,ttl]);
-   await client.query('INSERT INTO hazard_reports(hazard_id,reporter_id) VALUES($1,$2)',[id,socket.data.vehicleId]);
-   outcome={id,reportCount:1,status:'candidate'};
+async function persistAutoHazardEvents(events:AutoHazardEvent[]){
+ let shouldRefresh=false;
+ const affectedRoutes=new Set<string>();
+ for(const ev of events){
+  const h=ev.hazard;
+  app.log.info({
+   action:ev.action,
+   reason:ev.reason,
+   route:h.route,
+   direction:h.direction,
+   chainage:h.chainageMeters!==null?Math.round(h.chainageMeters):null,
+   vehicleCount:ev.vehicleCount,
+   vehicleIdPrefix:ev.vehicleIdPrefix,
+  },`auto hazard ${ev.action}`);
+  try{
+   if(ev.action==='cleared'){
+    await pool.query(`UPDATE hazards SET status='cleared' WHERE id=$1`,[h.id]);
+   }else{
+    await pool.query(
+     `INSERT INTO hazards(id,type,source,route,direction,segment_id,chainage_m,heading,position,latitude,longitude,report_count,status,expires_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,ST_SetSRID(ST_MakePoint($9,$10),4326)::geography,$10,$9,$11,$12,to_timestamp($13/1000.0))
+      ON CONFLICT (id) DO UPDATE SET
+       report_count=EXCLUDED.report_count,
+       status=EXCLUDED.status,
+       expires_at=EXCLUDED.expires_at`,
+     [h.id,h.type,h.source,h.route,h.direction,h.segmentId,h.chainageMeters,h.heading,h.longitude,h.latitude,h.reportCount,h.status,h.expiresAt]
+    );
+   }
+  }catch(e){
+   app.log.warn(e,'Failed to persist auto hazard event to Postgres');
   }
-  await client.query('COMMIT');
- }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
- socket.data.lastReportAt=Date.now();
- if(outcome.status==='corroborated'){
-  await refreshHazardCache();
-  // Push fresh relevance-filtered advisory snapshots to active participants, not raw reports.
-  void Promise.allSettled([...io.sockets.sockets.values()].map(s=>snapshot(s as AuthedSocket)));
+  if(ev.action==='corroborated'||ev.action==='cleared'){
+   shouldRefresh=true;
+   affectedRoutes.add(h.route);
+  }
  }
- void invalidateAndPushInsights(current.route);
- return outcome;
+ if(shouldRefresh){
+  await refreshHazardCache();
+  void Promise.allSettled([...io.sockets.sockets.values()].map(s=>snapshot(s as AuthedSocket)));
+  for(const r of affectedRoutes)void invalidateAndPushInsights(r);
+ }
 }
 let telemetrySampleCount=0;
 io.use((socket,next)=>{
@@ -488,6 +507,23 @@ io.on('connection',base=>{
     app.log.info({vehicleId,route:matchedFix.route,matched:Boolean(matchedFix.matched),uploadLatencyMs:receivedAt-sentAt,fixToReceiveMs:receivedAt-matchedFix.fixTime},'telemetry:update latency sample');
    }
    ack?.({ok:true,serverTime:receivedAt});
+   const autoEvents=autoTraffic.processFix({
+    vehicleId,
+    latitude:matchedFix.latitude,
+    longitude:matchedFix.longitude,
+    speedKmh:matchedFix.speedKmh,
+    heading:matchedFix.heading,
+    accuracyMeters:matchedFix.accuracyMeters,
+    timestamp:matchedFix.timestamp,
+    route:matchedFix.route,
+    matched:Boolean(matchedFix.matched),
+    ambiguous:false,
+    segmentId:matchedFix.segmentId??null,
+    chainageMeters:matchedFix.chainageMeters??null,
+    offsetMeters:matchedFix.offsetMeters??null,
+    roadDirection:matchedFix.roadDirection??'unknown',
+   },receivedAt);
+   if(autoEvents.length)await persistAutoHazardEvents(autoEvents);
    await snapshot(socket,matchedFix);
    if(prevRoute!==matchedFix.route){
     const insightsPayload=await getOrComputeInsights(matchedFix.route);
@@ -509,11 +545,13 @@ io.on('connection',base=>{
    app.log.error(e);ack?.({ok:false,error:'Server processing failed'});
   }
  });
- socket.on('hazard:report',async(body:unknown,ack?:Ack)=>{
-  try{const r=await reportHazard(socket,body);ack?.({ok:true,...r});}
-  catch(e){ack?.({ok:false,error:e instanceof Error?e.message:'Report rejected'});}
+ socket.on('hazard:report',(_body:unknown,ack?:Ack)=>{
+  ack?.({ok:false,error:'manual reports disabled'});
  });
- socket.on('disconnect',()=>{void removeFix(socket.data.vehicleId).catch(e=>app.log.error(e));});
+ socket.on('disconnect',()=>{
+  autoTraffic.removeVehicle(socket.data.vehicleId);
+  void removeFix(socket.data.vehicleId).catch(e=>app.log.error(e));
+ });
 });
 // Redis GEO is an index, not a TTL structure. Purge stale members periodically.
 // Small field-test cohort only: refresh every connected phone's snapshot every 2 seconds.
