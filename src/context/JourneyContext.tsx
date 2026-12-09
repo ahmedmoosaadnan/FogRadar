@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type GPSState = 'idle' | 'requesting' | 'tracking' | 'denied' | 'error';
@@ -338,6 +340,18 @@ export function JourneyProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
   }, [applyLocation]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (gpsState === 'tracking') {
+      void activateKeepAwakeAsync('fogradar-journey').catch(() => {});
+    } else {
+      void deactivateKeepAwake('fogradar-journey').catch(() => {});
+    }
+    return () => {
+      void deactivateKeepAwake('fogradar-journey').catch(() => {});
+    };
+  }, [gpsState]);
 
   useEffect(() => {
     if (gpsState !== 'tracking') return;

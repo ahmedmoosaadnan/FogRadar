@@ -146,7 +146,7 @@ async function invalidateAndPushInsights(route:string){
  pushInsightsToRoute(route,payload);
 }
 
-app.get('/health',async()=>({ok:true,service:'FogRadar MVP',phase:'FIELD-TEST-ONLY',time:Date.now()}));
+app.get('/health',async()=>({ok:true,service:'FogRadar API',version:'1.0',time:Date.now()}));
 app.get('/v1/insights',async(req)=>{
  const query=(req.query&&typeof req.query==='object'?req.query:{}) as {route?:unknown};
  const route=normalizeRouteParam(query.route);
@@ -157,7 +157,7 @@ app.post('/v1/session',async(req,reply)=>{
  if(entry&&entry.until>now&&entry.count>=15)return reply.code(429).send({error:'Too many sessions. Try later.'});
  sessionLimit.set(ip,{count:entry&&entry.until>now?entry.count+1:1,until:now+60_000});
  const info=issueToken(secret);
- return {...info,warning:'EXPERIMENTAL DATA: NOT AN APPROVED ROAD SAFETY SERVICE'};
+ return {...info,warning:'PILOT SERVICE: not a certified road-safety system'};
 });
 const validNum=(value:unknown,min:number,max:number):value is number=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max;
 function normalizeRoute(raw:unknown):string|null{
@@ -175,7 +175,7 @@ function parseFix(raw:unknown):Fix|null{
  if(!raw || typeof raw!=='object')return null;
  const x=raw as Record<string,unknown>,now=Date.now();
  const route=normalizeRoute(x.route);
- if(!validNum(x.latitude,-90,90)||!validNum(x.longitude,-180,180)||!validNum(x.accuracyMeters,0,50000)||!validNum(x.timestamp,now-300_000,now+300_000)||!route)return null;
+ if(!validNum(x.latitude,-90,90)||!validNum(x.longitude,-180,180)||!validNum(x.accuracyMeters,0,100)||!validNum(x.timestamp,now-300_000,now+300_000)||!route)return null;
  if(x.speedKmh!==null&&!validNum(x.speedKmh,0,220))return null;
  if(x.heading!==null&&!validNum(x.heading,0,360))return null;
  const fixTime=validNum(x.fixTime,now-300_000,now+300_000)?x.fixTime:x.timestamp;
@@ -367,7 +367,7 @@ function hazardsAhead(own:Fix){
  const cached=(hazardCache.get(own.route)??[]).filter(h=>h.expiresAtMs>now && metersBetween(own,h)<=1000);
  return cached.filter(v=>own.heading===null?true:isAhead({...own,heading:own.heading},v)).map(v=>({
    id:v.id,type:v.type,distanceMeters:Math.round(metersBetween(own,v)),reportCount:v.report_count,
-   expiresAt:v.expiresAtMs,status:'corroborated-experimental' as const,
+   expiresAt:v.expiresAtMs,status:'corroborated' as const,
  })).sort((a,b)=>a.distanceMeters-b.distanceMeters);
 }
 async function snapshot(socket:AuthedSocket,preloadedOwn?:Fix,preloadedPool?:Array<{id:string;fix:Fix}>){

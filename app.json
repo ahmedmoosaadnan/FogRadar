@@ -9,7 +9,7 @@
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.fogradar.mobile",
+      "bundleIdentifier": "com.devoxis.fogradar",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "FogRadar uses your precise location during an active journey to display nearby connected vehicles and motorway hazard advisories."
       }
@@ -20,9 +20,7 @@
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "VIBRATE",
-        "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "VIBRATE"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",

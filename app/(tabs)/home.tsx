@@ -42,9 +42,11 @@ export default function Home() {
   const speedText = safeSpeedKmh != null ? `${safeSpeedKmh}` : '—';
   const gpsStatusText = running
     ? isFresh
-      ? quality === 'poor'
-        ? 'Weak signal'
-        : 'GPS active'
+      ? location?.accuracyMeters != null && location.accuracyMeters > 50
+        ? `GPS signal weak (±${Math.round(location.accuracyMeters)} m)`
+        : quality === 'poor'
+          ? 'Weak signal'
+          : 'GPS active'
       : 'Acquiring fix…'
     : gpsState === 'requesting'
       ? 'Requesting…'

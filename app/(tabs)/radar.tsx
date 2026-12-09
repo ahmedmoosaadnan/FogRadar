@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Location from 'expo-location';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { Accelerometer, Magnetometer } from 'expo-sensors';
 import {
   formatVehicleDistance,
@@ -87,6 +88,18 @@ export default function Radar() {
     const timer = setInterval(() => setClock(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (startedAt && gpsState === 'tracking') {
+      void activateKeepAwakeAsync('fogradar-radar').catch(() => {});
+    } else {
+      void deactivateKeepAwake('fogradar-radar').catch(() => {});
+    }
+    return () => {
+      void deactivateKeepAwake('fogradar-radar').catch(() => {});
+    };
+  }, [startedAt, gpsState]);
 
   // Start device compass as soon as Radar screen mounts (native only; on web keep heading unknown)
   useEffect(() => {
@@ -278,17 +291,20 @@ export default function Radar() {
     });
   }, [freshFix, location, clock, compassTick]);
 
-  const statusLabel = freshFeed
-    ? '● LIVE · Cloud connected'
-    : status === 'not-configured'
-      ? '● Server URL missing'
-      : !startedAt
-        ? '● Journey not started'
-        : status === 'connecting'
-          ? '● Connecting to FogRadar…'
-          : status === 'online'
-            ? '● Waiting for fresh GPS'
-            : '● Cloud offline';
+  const gpsWeak = freshFix && ownAccuracy !== null && ownAccuracy > 50;
+  const statusLabel = gpsWeak
+    ? `● GPS signal weak (±${Math.round(ownAccuracy)} m)`
+    : freshFeed
+      ? '● LIVE · Cloud connected'
+      : status === 'not-configured'
+        ? '● Server URL missing'
+        : !startedAt
+          ? '● Journey not started'
+          : status === 'connecting'
+            ? '● Connecting to FogRadar…'
+            : status === 'online'
+              ? '● Waiting for fresh GPS'
+              : '● Cloud offline';
 
   const headingChipLabel =
     headingState.source === 'gps'
@@ -383,7 +399,7 @@ export default function Radar() {
             <Icon name="alert" color="white" size={22} />
             <View style={{ flex: 1 }}>
               <Text style={s.hazardHeading}>
-                HAZARD AHEAD · {formatVehicleDistance(liveHazards[0].distanceMeters)}
+                HAZARD AHEAD · {formatVehicleDistance(liveHazards[0].distanceMeters, ownAccuracy, 0)}
               </Text>
               <Text style={s.hazardLabel}>
                 {liveHazards[0].type} · {liveHazards[0].reportCount} confirming vehicles
@@ -447,7 +463,7 @@ export default function Radar() {
                 <View key={v.id} style={s.row}>
                   <View style={[s.dot, { backgroundColor: color }]} />
                   <Text style={s.rowName}>Vehicle {index + 1}</Text>
-                  <Text style={s.rowDistance}>{formatVehicleDistance(v.distanceMeters)}</Text>
+                  <Text style={s.rowDistance}>{formatVehicleDistance(v.distanceMeters, ownAccuracy, v.accuracyMeters)}</Text>
                   <Text style={s.rowMeta}>
                     {v.speedKmh ?? '—'} km/h · ±{v.accuracyMeters} m · {(dataAgeMs / 1000).toFixed(1)}s age
                   </Text>

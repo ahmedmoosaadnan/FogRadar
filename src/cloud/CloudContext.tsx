@@ -149,15 +149,19 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
   const sendTelemetry = useCallback((loc: Telemetry | null) => {
     const socket = socketRef.current;
     if (!socket?.connected || !loc) return;
+    if (loc.accuracyMeters === null || !Number.isFinite(loc.accuracyMeters)) {
+      setLastUploadError('GPS signal weak (accuracy unavailable)');
+      return;
+    }
+    if (loc.accuracyMeters > 50) {
+      setLastUploadError(`GPS signal weak (±${Math.round(loc.accuracyMeters)} m)`);
+      return;
+    }
     const now = Date.now();
     // Upload every fresh fix (max 1 per second)
     if (now - lastSentRef.current < 950) return;
     const sendTs = Math.max(now, lastSentRef.current + 950);
     lastSentRef.current = sendTs;
-    const wireAccuracy =
-      loc.accuracyMeters !== null && Number.isFinite(loc.accuracyMeters)
-        ? Math.min(45, Math.max(1, Math.round(loc.accuracyMeters)))
-        : 25;
     const fixTime = loc.fixTime ?? loc.timestamp;
     const sentAt = Date.now();
     socket.timeout(5000).emit(
@@ -167,7 +171,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
         longitude: loc.longitude,
         speedKmh: loc.speedKmh,
         heading: loc.heading,
-        accuracyMeters: wireAccuracy,
+        accuracyMeters: Math.round(loc.accuracyMeters),
         timestamp: sendTs,
         fixTime,
         sentAt,

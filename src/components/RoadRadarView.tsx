@@ -14,7 +14,7 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import type { LiveHazard, NearbyVehicle, RoadShapePoint } from '../cloud/CloudContext';
-import { proximityColor, type ProximityColor } from '../utils/proximity';
+import { formatVehicleDistance, proximityColor, type ProximityColor } from '../utils/proximity';
 import {
   LANE_WIDTH_METERS,
   projectVehicleToRoad,
@@ -24,7 +24,7 @@ import {
 } from '../utils/roadGeometry';
 import { extrapolateVehiclePosition } from '../utils/deadReckoning';
 
-export { proximityColor } from '../utils/proximity';
+export { formatVehicleDistance, proximityColor } from '../utils/proximity';
 
 const SVG_FONT = Platform.select({
   web: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
@@ -57,11 +57,6 @@ const DISTANCE_RINGS = [
   { meters: 500, label: '500 m' },
   { meters: 1000, label: '1 km' },
 ];
-
-export function formatVehicleDistance(distanceMeters: number): string {
-  const rounded = Math.round(distanceMeters);
-  return rounded < 10 ? '< 10 m' : `${rounded} m`;
-}
 
 function perspScale(t: number): number {
   return 1 - 0.56 * Math.max(0, Math.min(1, t));
@@ -208,6 +203,7 @@ function VehicleCarSvg({
   scale,
   proj,
   color,
+  ownAccuracy,
   closingKmh,
   pulsePhase,
   lowPerf,
@@ -217,6 +213,7 @@ function VehicleCarSvg({
   scale: number;
   proj: ProjectedVehicle;
   color: ProximityColor;
+  ownAccuracy: number | null;
   closingKmh: number | null;
   pulsePhase: number;
   lowPerf: boolean;
@@ -313,7 +310,7 @@ function VehicleCarSvg({
         fontFamily={SVG_FONT}
         textAnchor="middle"
       >
-        {formatVehicleDistance(proj.distanceMeters)}
+        {formatVehicleDistance(proj.distanceMeters, ownAccuracy, proj.accuracyMeters)}
       </SvgText>
       <SvgText
         x={0}
@@ -536,7 +533,7 @@ export function RoadRadarView({
                 <Circle cx={0} cy={0} r={8.5} fill={style.dot} stroke="#070D14" strokeWidth={2} />
                 <Rect x={-30} y={pillOffsetY} width={60} height={24} rx={6} fill="#070D14" stroke={style.stroke} strokeWidth={1} />
                 <SvgText x={0} y={pillOffsetY + 11.5} fill="#FFFFFF" fontSize={10} fontWeight="900" fontFamily={SVG_FONT} textAnchor="middle">
-                  {formatVehicleDistance(v.distanceMeters)}
+                  {formatVehicleDistance(v.distanceMeters, ownAccuracy, v.accuracyMeters)}
                 </SvgText>
                 <SvgText x={0} y={pillOffsetY + 21} fill={style.text} fontSize={8} fontWeight="700" fontFamily={SVG_FONT} textAnchor="middle">
                   {v.speedKmh !== null ? `${v.speedKmh} km/h` : '— km/h'}
@@ -712,7 +709,7 @@ export function RoadRadarView({
               </SvgText>
               <Rect x={-32} y={4} width={64} height={17} rx={6} fill="#450A0A" stroke="#EF4444" strokeWidth={1} />
               <SvgText x={0} y={16} fill="#FEE2E2" fontSize={9.5} fontWeight="900" fontFamily={SVG_FONT} textAnchor="middle">
-                {formatVehicleDistance(h.distanceMeters)}
+                {formatVehicleDistance(h.distanceMeters, ownAccuracy, 0)}
               </SvgText>
             </G>
           );
@@ -776,6 +773,7 @@ export function RoadRadarView({
                   scale={item.scale}
                   proj={item.proj}
                   color={item.color}
+                  ownAccuracy={ownAccuracy}
                   closingKmh={item.proj.id === nearestAheadId ? nearestAheadClosingKmh : null}
                   pulsePhase={pulsePhase}
                   lowPerf={lowPerf}
